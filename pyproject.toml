@@ -36,6 +36,9 @@ dependencies = [
 vectordb = [
     "lancedb>=0.24.0"
 ]
+tpu = [
+    "torch-xla>=2.7.0"
+]
 
 [dependency-groups]
 dev = ["ruff>=0.11.11", "vulture>=2.14", "ipython>=8.37.0"]

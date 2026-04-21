@@ -13,17 +13,19 @@ from .nn.model import StateEmbeddingModel
 from omegaconf import OmegaConf
 from .train.trainer import get_embeddings
 from .data import create_dataloader
-from .utils import get_embedding_cfg, get_precision_config
+from .utils import autocast_ctx, get_device, get_device_type, get_embedding_cfg, get_precision_config
 
 log = logging.getLogger(__name__)
 
 
 class Inference:
-    def __init__(self, cfg=None, protein_embeds=None):
+    def __init__(self, cfg=None, protein_embeds=None, accelerator: str = "auto"):
         self.model = None
         self.collator = None
         self.protein_embeds = protein_embeds
         self._vci_conf = cfg
+        self._accelerator = accelerator
+        self._device: torch.device | None = None
 
     def __load_dataset_meta(self, adata_path):
         with h5.File(adata_path) as h5f:
@@ -126,10 +128,12 @@ class Inference:
             checkpoint, dropout=0.0, strict=False, cfg=self._vci_conf, weights_only=False
         )
 
-        # Convert model to appropriate precision for faster inference
-        device_type = "cuda" if torch.cuda.is_available() else "cpu"
+        # Convert model to appropriate precision and device for faster inference
+        device = get_device(self._accelerator)
+        device_type = get_device_type(device)
+        self._device = device
         precision = get_precision_config(device_type=device_type)
-        self.model = self.model.to(precision)
+        self.model = self.model.to(precision).to(device)
 
         # Resolve protein embeddings: prefer provided/packaged, then config
         if self.protein_embeds is None:
@@ -140,11 +144,11 @@ class Inference:
                     self.protein_embeds = ckpt2["protein_embeds_dict"]
             except Exception:
                 pass
-        all_pe = self.protein_embeds or get_embeddings(self._vci_conf)
+        all_pe = self.protein_embeds or get_embeddings(self._vci_conf, device=device)
         if isinstance(all_pe, dict):
             all_pe = torch.vstack(list(all_pe.values()))
         self.model.pe_embedding = nn.Embedding.from_pretrained(all_pe)
-        self.model.pe_embedding.to(self.model.device, dtype=precision)
+        self.model.pe_embedding.to(device, dtype=precision)
         self.model.binary_decoder.requires_grad = False
         self.model.eval()
 
@@ -164,16 +168,18 @@ class Inference:
 
     def get_gene_embedding(self, genes):
         protein_embeds = [self.protein_embeds[x] if x in self.protein_embeds else torch.zeros(5120) for x in genes]
-        device_type = "cuda" if torch.cuda.is_available() else "cpu"
+        device = self._device or get_device(self._accelerator)
+        device_type = get_device_type(device)
         precision = get_precision_config(device_type=device_type)
-        protein_embeds = torch.stack(protein_embeds).to(self.model.device, dtype=precision)
+        protein_embeds = torch.stack(protein_embeds).to(device, dtype=precision)
         return self.model.gene_embedding_layer(protein_embeds)
 
     def encode(self, dataloader, rda=None):
         with torch.no_grad():
-            device_type = "cuda" if torch.cuda.is_available() else "cpu"
+            device = self._device or get_device(self._accelerator)
+            device_type = get_device_type(device)
             precision = get_precision_config(device_type=device_type)
-            with torch.autocast(device_type=device_type, dtype=precision):
+            with autocast_ctx(device_type, precision):
                 for i, batch in enumerate(dataloader):
                     _, _, _, emb, ds_emb = self.model._compute_embedding_for_batch(batch)
                     embeddings = emb.detach().cpu().float().numpy()
@@ -205,7 +211,8 @@ class Inference:
         # Auto-detect the best gene column
         gene_column: Optional[str] = self._auto_detect_gene_column(adata)
 
-        device_type = "cuda" if torch.cuda.is_available() else "cpu"
+        device = self._device or get_device(self._accelerator)
+        device_type = get_device_type(device)
         precision = get_precision_config(device_type=device_type)
 
         # Allow overriding batch size for faster inference if more VRAM is available
@@ -344,16 +351,17 @@ class Inference:
         except:
             cell_embs = adata.X
 
-        device_type = "cuda" if torch.cuda.is_available() else "cpu"
+        device = self._device or get_device(self._accelerator)
+        device_type = get_device_type(device)
         precision = get_precision_config(device_type=device_type)
-        cell_embs = torch.Tensor(cell_embs).to(self.model.device, dtype=precision)
+        cell_embs = torch.Tensor(cell_embs).to(device, dtype=precision)
 
         use_rda = getattr(self.model.cfg.model, "rda", False)
         if use_rda and read_depth is None:
             read_depth = 4.0
 
         gene_embeds = self.get_gene_embedding(genes)
-        with torch.autocast(device_type=device_type, dtype=precision):
+        with autocast_ctx(device_type, precision):
             for i in tqdm(range(0, cell_embs.size(0), batch_size), total=int(cell_embs.size(0) // batch_size)):
                 cell_embeds_batch = cell_embs[i : i + batch_size]
                 task_counts = torch.full(

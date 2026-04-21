@@ -19,7 +19,9 @@ class FlashTransformerEncoderLayer(nn.Module):
             dropout (float): dropout probability.
         """
         super().__init__()
-        torch.backends.cuda.enable_flash_sdp(True)
+        # Flash SDP is CUDA-only; skip silently on other backends (XLA uses its own efficient kernel)
+        if torch.cuda.is_available():
+            torch.backends.cuda.enable_flash_sdp(True)
 
         self.d_model = d_model
         self.nhead = nhead
