@@ -109,6 +109,12 @@ def add_arguments_infer(parser: argparse.ArgumentParser):
         default=None,
         help="Upper bound on cells per perturbation after padding; subsamples excess cells if necessary.",
     )
+    parser.add_argument(
+        "--accelerator",
+        type=str,
+        default="auto",
+        help="Hardware accelerator: auto | cuda | tpu | cpu (default: auto)",
+    )
 
 
 def run_tx_infer(args: argparse.Namespace):
@@ -437,9 +443,12 @@ def run_tx_infer(args: argparse.Namespace):
         if not args.quiet:
             print(f"No --checkpoint given, using {checkpoint_path}")
 
+    from ...emb.utils import get_device
+
     model = StateTransitionPerturbationModel.load_from_checkpoint(checkpoint_path)
     model.eval()
-    device = next(model.parameters()).device
+    device = get_device(args.accelerator)
+    model = model.to(device)
     cell_set_len = args.max_set_len if args.max_set_len is not None else getattr(model, "cell_sentence_len", 256)
     uses_batch_encoder = getattr(model, "batch_encoder", None) is not None
     output_space = getattr(model, "output_space", cfg.get("data", {}).get("kwargs", {}).get("output_space", "gene"))

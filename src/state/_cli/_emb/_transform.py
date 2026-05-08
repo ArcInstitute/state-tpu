@@ -59,6 +59,12 @@ def add_arguments_transform(parser: ap.ArgumentParser):
             "Increase to use more VRAM and speed up embedding."
         ),
     )
+    parser.add_argument(
+        "--accelerator",
+        type=str,
+        default="auto",
+        help="Hardware accelerator: auto | cuda | tpu | cpu (default: auto)",
+    )
 
 
 def run_emb_transform(args: ap.ArgumentParser):
@@ -133,7 +139,7 @@ def run_emb_transform(args: ap.ArgumentParser):
 
     # Only use config override if explicitly provided; otherwise use config embedded in the checkpoint
     conf = OmegaConf.load(args.config) if args.config else None
-    inferer = Inference(cfg=conf, protein_embeds=protein_embeds)
+    inferer = Inference(cfg=conf, protein_embeds=protein_embeds, accelerator=args.accelerator)
 
     # Load model from checkpoint
     logger.info(f"Loading model from checkpoint: {args.checkpoint}")

@@ -24,6 +24,12 @@ def add_arguments_eval(parser: ap.ArgumentParser):
             "Path to protein embeddings override (.pt). If omitted, uses embeddings packaged in the checkpoint, or the path from config as fallback."
         ),
     )
+    parser.add_argument(
+        "--accelerator",
+        type=str,
+        default="auto",
+        help="Hardware accelerator: auto | cuda | tpu | cpu (default: auto)",
+    )
 
 
 def run_emb_eval(args):
@@ -43,7 +49,7 @@ def run_emb_eval(args):
             return OmegaConf.load(config_path)
         return None
 
-    from ...emb.utils import compute_gene_overlap_cross_pert, get_precision_config
+    from ...emb.utils import autocast_ctx, compute_gene_overlap_cross_pert, get_device_type, get_precision_config
     from ...emb.data import create_dataloader
     from ...emb.inference import Inference
 
@@ -77,7 +83,7 @@ def run_emb_eval(args):
             print(f"Error loading protein embeddings override: {e}")
             raise
 
-    inference = Inference(cfg=cfg, protein_embeds=protein_embeds)
+    inference = Inference(cfg=cfg, protein_embeds=protein_embeds, accelerator=args.accelerator)
     inference.load_model(args.checkpoint)  # populates cfg from checkpoint if cfg was None
     # Ensure cfg is set for downstream usage
     cfg = inference.model.cfg if inference.model is not None else cfg
@@ -98,7 +104,7 @@ def run_emb_eval(args):
 
     # Create dataloader
     print("Creating dataloader...")
-    device_type = "cuda" if torch.cuda.is_available() else "cpu"
+    device_type = get_device_type(inference._device) if inference._device is not None else "cpu"
     precision = get_precision_config(device_type=device_type)
     dataloader = create_dataloader(
         cfg,
@@ -116,10 +122,11 @@ def run_emb_eval(args):
     logprob_batches = []
 
     with torch.no_grad():
-        with torch.autocast(device_type=device_type, dtype=precision):
+        with autocast_ctx(device_type, precision):
             for batch in tqdm(dataloader, desc="Processing batches"):
-                torch.cuda.synchronize()
-                torch.cuda.empty_cache()
+                if torch.cuda.is_available():
+                    torch.cuda.synchronize()
+                    torch.cuda.empty_cache()
 
                 # Compute embeddings
                 _, _, _, emb, ds_emb = model._compute_embedding_for_batch(batch)

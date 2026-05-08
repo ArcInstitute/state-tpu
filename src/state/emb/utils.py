@@ -102,21 +102,46 @@ def get_dataset_cfg(cfg):
     return cfg["dataset"][cfg["dataset"]["current"]]
 
 
-def get_precision_config(device_type="cuda"):
-    """
-    Single source of truth for precision configuration.
+def get_device(accelerator: str = "auto") -> "torch.device":
+    """Return the torch device for the requested accelerator (auto|cuda|tpu|cpu)."""
+    if accelerator == "tpu":
+        import torch_xla.core.xla_model as xm  # type: ignore[import]
 
-    Args:
-        device_type: Device type ('cuda' or 'cpu')
+        return xm.xla_device()
+    if accelerator == "cuda" or (accelerator == "auto" and torch.cuda.is_available()):
+        return torch.device("cuda")
+    if accelerator == "auto":
+        try:
+            import torch_xla.core.xla_model as xm  # type: ignore[import]
 
-    Returns:
-        torch.dtype: The precision to use for autocast and model operations.
-                    Returns torch.bfloat16 for CUDA, torch.float32 for CPU.
-    """
-    if device_type == "cuda":
+            return xm.xla_device()
+        except ImportError:
+            pass
+    return torch.device("cpu")
+
+
+def get_device_type(device: "torch.device") -> str:
+    """Return device type string suitable for torch.autocast ('cuda', 'cpu', or 'xla')."""
+    s = str(device)
+    if s.startswith("xla"):
+        return "xla"
+    return s.split(":")[0]
+
+
+def get_precision_config(device_type: str = "cuda") -> "torch.dtype":
+    """Return dtype for autocast/model operations. bfloat16 for cuda/xla, float32 for cpu."""
+    if device_type in ("cuda", "xla"):
         return torch.bfloat16
-    else:
-        return torch.float32
+    return torch.float32
+
+
+def autocast_ctx(device_type: str, dtype: "torch.dtype"):
+    """Return autocast context. XLA models run in bfloat16 already — nullcontext is used instead."""
+    from contextlib import nullcontext
+
+    if device_type == "xla":
+        return nullcontext()
+    return torch.autocast(device_type=device_type, dtype=dtype)
 
 
 def compute_pearson_delta(pred, true, ctrl, ctrl_true):

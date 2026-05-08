@@ -164,8 +164,8 @@ class FinetuneVCICountsDecoder(nn.Module):
         # Binary decoder forward with safe dtype handling.
         # - On CUDA: enable bf16 autocast for speed.
         # - On CPU: ensure inputs match decoder weight dtype to avoid BF16/FP32 mismatch.
-        device_type = "cuda" if cell_embeds.is_cuda else "cpu"
-        with torch.autocast(device_type=device_type, dtype=torch.bfloat16, enabled=(device_type == "cuda")):
+        device_type = "xla" if str(cell_embeds.device).startswith("xla") else ("cuda" if cell_embeds.is_cuda else "cpu")
+        with torch.autocast(device_type=device_type if device_type != "xla" else "cpu", dtype=torch.bfloat16, enabled=(device_type == "cuda")):
             merged = self.finetune.model.resize_batch(
                 cell_embeds=cell_embeds, task_embeds=gene_embeds, task_counts=task_counts, ds_emb=ds_emb
             )

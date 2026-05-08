@@ -23,13 +23,16 @@ from ..train.callbacks import (
 from ..utils import get_latest_checkpoint, get_embedding_cfg, get_dataset_cfg
 
 
-def get_embeddings(cfg):
+def get_embeddings(cfg, device=None):
     # Load in ESM2 embeddings and special tokens
     all_pe = torch.load(get_embedding_cfg(cfg).all_embeddings, weights_only=False)
     if isinstance(all_pe, dict):
         all_pe = torch.vstack(list(all_pe.values()))
 
-    all_pe = all_pe.cuda()
+    if device is not None:
+        all_pe = all_pe.to(device)
+    elif torch.cuda.is_available():
+        all_pe = all_pe.cuda()
     return all_pe
 
 
